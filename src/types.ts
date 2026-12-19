@@ -15,6 +15,11 @@ export interface AuthContext {
   baseUrl?: string;
   /** Optional trace id (from X-DreamFactory-Trace-Id). Forwarded back on DF calls. */
   traceId?: string;
+  /**
+   * Internal-call header (X-DreamFactory-Hop) minted by DreamFactory for this trace id. Forwarded unchanged, and
+   * only to the origin of `baseUrl`, so request statistics record the calls as internal calls of the MCP request.
+   */
+  hop?: string;
   /** Secret config fields per service type, sent by df-mcp-server in the proxy envelope. */
   secretFields?: SecretFieldManifest;
 }

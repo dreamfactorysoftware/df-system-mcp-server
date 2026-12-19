@@ -5,6 +5,7 @@ exports.setAuthForSession = setAuthForSession;
 exports.clearAuthForSession = clearAuthForSession;
 exports.getAuthForSession = getAuthForSession;
 exports.countAuthSessions = countAuthSessions;
+exports.sameOrigin = sameOrigin;
 exports.dreamFactoryFetch = dreamFactoryFetch;
 exports.toToolResponse = toToolResponse;
 const redact_1 = require("./redact");
@@ -55,11 +56,23 @@ function buildQuery(query) {
     }
     return parts.length ? `?${parts.join("&")}` : "";
 }
+/** True when both URLs parse and share scheme, host and port. */
+function sameOrigin(a, b) {
+    if (!b)
+        return false;
+    try {
+        return new URL(a).origin === new URL(b).origin;
+    }
+    catch {
+        return false;
+    }
+}
 /**
  * Centralised HTTP client for DreamFactory.
  *
  * - Injects X-DreamFactory-Session-Token from the supplied AuthContext.
- * - Forwards X-DreamFactory-API-Key / X-DreamFactory-Trace-Id when bound.
+ * - Forwards X-DreamFactory-API-Key / X-DreamFactory-Trace-Id when bound, and X-DreamFactory-Hop only to the
+ *   origin of the session's base URL (X-Mcp-Base-Url).
  * - Uses the per-session base URL (X-Mcp-Base-Url) when present, else DREAMFACTORY_URL.
  * - Sets Accept: application/json (and Content-Type when a body is present).
  * - Drops masked secrets ("**********") from the body so they never overwrite real ones, and
@@ -103,6 +116,8 @@ async function dreamFactoryFetch(method, path, opts = {}) {
         headers["X-DreamFactory-API-Key"] = auth.apiKey;
     if (auth.traceId)
         headers["X-DreamFactory-Trace-Id"] = auth.traceId;
+    if (auth.traceId && auth.hop && sameOrigin(url, auth.baseUrl))
+        headers["X-DreamFactory-Hop"] = auth.hop;
     let bodyInit;
     if (opts.body !== undefined && opts.body !== null) {
         headers["Content-Type"] = "application/json";

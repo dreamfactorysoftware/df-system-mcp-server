@@ -2,6 +2,13 @@
 
 All notable changes to `df-system-mcp-server` are documented here.
 
+## Unreleased
+
+### Added
+- Request statistics: the `X-DreamFactory-Hop` header DreamFactory sends with a proxied request is forwarded on
+  that request's DreamFactory calls, only to the origin of the session's `X-Mcp-Base-Url`, so DreamFactory
+  records them as internal calls of the MCP request. A request with a new trace id replaces the bound header.
+
 ## 0.5.2 — 2026-11-18
 
 ### Added
