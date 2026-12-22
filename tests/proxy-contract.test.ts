@@ -540,6 +540,33 @@ test("PHP proxy contract: envelope, header forwarding, internal key, disabled_to
     assert.equal(health.active_sessions, 0, "session must be evicted after DELETE");
   });
 
+  await t.test("internal-call header follows the trace id it came with", async () => {
+    const hop = "v1.1767225600.mcp.7.AAAAAAAAAAAAAAAAAAAAAA";
+    const sid = await openSession(baseUrl);
+    const call = (id: number, extraHeaders: Record<string, string>) =>
+      proxyPost(
+        baseUrl,
+        { jsonrpc: "2.0", id, method: "tools/call", params: { name: "list_services", arguments: {} } },
+        { sessionId: sid, internalKey: INTERNAL_KEY, extraHeaders },
+      );
+
+    await call(10, { "x-dreamfactory-trace-id": "trace-hop-1", "x-dreamfactory-hop": hop });
+    let seen = mock.seen[mock.seen.length - 1];
+    assert.equal(seen.headers["x-dreamfactory-trace-id"], "trace-hop-1");
+    assert.equal(seen.headers["x-dreamfactory-hop"], hop, "hop forwarded to the X-Mcp-Base-Url origin");
+
+    // A later request with a new trace id and no hop must not reuse the old hop.
+    await call(11, { "x-dreamfactory-trace-id": "trace-hop-2" });
+    seen = mock.seen[mock.seen.length - 1];
+    assert.equal(seen.headers["x-dreamfactory-trace-id"], "trace-hop-2");
+    assert.equal(seen.headers["x-dreamfactory-hop"], undefined);
+
+    // A header value that is not a hop is dropped.
+    await call(12, { "x-dreamfactory-trace-id": "trace-hop-3", "x-dreamfactory-hop": "v1 bad value" });
+    seen = mock.seen[mock.seen.length - 1];
+    assert.equal(seen.headers["x-dreamfactory-hop"], undefined);
+  });
+
   await t.test("disabled_tools removes tools from tools/list", async () => {
     const config = { disabled_tools: ["delete_service", "not_a_real_tool"], custom_tools: [] };
     const sid = await openSession(baseUrl, config);

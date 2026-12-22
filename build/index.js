@@ -72,7 +72,12 @@ function extractAuthContext(req) {
         apiKey: nonEmpty(req.header("x-dreamfactory-api-key")),
         baseUrl,
         traceId: nonEmpty(req.header("x-dreamfactory-trace-id")),
+        hop: validHop(req.header("x-dreamfactory-hop")),
     };
+}
+/** The internal-call header as sent by DreamFactory; anything else is dropped. */
+function validHop(v) {
+    return typeof v === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(v) ? v : undefined;
 }
 /**
  * Merge a fresh context over an existing one, keeping old values for missing
@@ -86,6 +91,9 @@ function mergeAuth(prev, next) {
         apiKey: next.apiKey ?? prev?.apiKey,
         baseUrl: prev?.baseUrl ?? next.baseUrl,
         traceId: next.traceId ?? prev?.traceId,
+        // The hop belongs to the trace id it was minted for: a request with a new
+        // trace id replaces it, even with none.
+        hop: next.traceId ? next.hop : prev?.hop,
         secretFields: next.secretFields ?? prev?.secretFields,
     };
 }
