@@ -5,9 +5,45 @@ All notable changes to `df-system-mcp-server` are documented here.
 ## Unreleased
 
 ### Added
+- Tools for a whole job: `look_at_data`, `draft_access`, `make_live`, `try_access` and `undo` give an app, a
+  partner or an AI assistant access to a database in two calls, try it with real calls and take it back. See
+  "Access as a whole" in the README. They need a df-system with `system/rule_draft`.
+- Changes of a caller that is there: its row rule stays unless `drop_old_rule` or `all_rows` says otherwise, and the
+  answer has what it keeps, gets and loses.
+- `draft_access` and `make_live` begin with a part of at most 60 words to pass on, and name searches that work by a
+  covered column, the required columns of new rows, one call for linked tables, whose rights count for an AI agent
+  and the log of single calls.
+- `make_live` with `part_now`: what needs no decision of a person is live at once, the rest goes to a person.
+- `try_access` checks a search by an exact value with a made-up one ("search members by phone").
+- `look_at_data` says how many stored procedures a database has.
+- `get_access_audit` says in `meta.call_log` where every single call is recorded.
+- `drafts_only` in the service config: an AI client looks and prepares, a person makes it live. `make_live` is not
+  offered then, and `draft_access` answers with the address of the draft.
+- `draft_access` names rows marked as sealed or the like and columns nobody has decided about first, and says of these
+  columns what the page of the draft does: they are held back until somebody decides.
+- The name a client gives itself at `initialize` is the one in drafts and in the change log.
+- A draft handed to a person takes the place of the one handed over before for the same caller.
+- `make_live` and `try_access` name in one line what was tried and every permission that was not, such as writing that
+  is allowed.
+- `look_at_data` gives the comments of the owner of the database on tables and columns, and says which rows look
+  delicate by a column that marks them. `draft_access` says how many such rows go out.
+- `draft_access` and `make_live` say what writing without stored procedures means, which columns a caller may change,
+  that whoever holds the key of an AI agent gets its data, and whether the address of the server can be reached.
+- `draft_access` and `make_live` answer with the address of the page that shows the facts. For this every draft is
+  kept by DreamFactory for a day (`system/rule_draft/keep`); this changes no access.
+- The page of a draft gets every such point as one plain sentence, what matters most first: rows of test accounts, columns
+  nobody has decided about, no column that says when a row was changed, how many rows one call gives, no end date and
+  the address are among them. The first part of an answer has the first three.
+- Instructions for clients at initialize.
+- The name of the client goes on to DreamFactory, so that its change log says who did it.
 - Request statistics: the `X-DreamFactory-Hop` header DreamFactory sends with a proxied request is forwarded on
   that request's DreamFactory calls, only to the origin of the session's `X-Mcp-Base-Url`, so DreamFactory
   records them as internal calls of the MCP request. A request with a new trace id replaces the bound header.
+
+### Changed
+- `list_service_types` answers with name, label and group of each type; `get_service_type_schema` has the details.
+- `create_app` says that `draft_access` is the better way to a new key: it answers with a link that shows the
+  key once instead of the key.
 
 ## 0.5.2 — 2026-11-18
 

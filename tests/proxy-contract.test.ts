@@ -856,7 +856,9 @@ test("PHP proxy contract: envelope, header forwarding, internal key, disabled_to
     };
 
     assert.deepEqual(await call("get_service_type_schema", { name: "rws" }), SERVICE_TYPE_RWS);
-    assert.deepEqual((await call("list_service_types", {})).resource, [SERVICE_TYPE_RWS]);
+    const { name, label, group } = SERVICE_TYPE_RWS as Record<string, unknown>;
+    assert.deepEqual((await call("list_service_types", {})).resource, [JSON.parse(JSON.stringify({ name, label, group }))], "the list is names only, the schema is asked for by type");
+    assert.match(mock.seen[mock.seen.length - 1].url, /system\/service_type\?fields=name%2Clabel%2Cgroup$/);
 
     // The generic escape hatch still masks, but a key/value descriptor is not a secret name.
     const viaApi = await call("call_system_api", { method: "GET", path: "system/service_type/rws" });
@@ -974,16 +976,17 @@ test("PHP proxy contract: envelope, header forwarding, internal key, disabled_to
       const result = rpcResult(messages, rid);
       return { isError: result.isError === true, text: (result.content as { text: string }[])[0].text };
     };
+    const asked = () => mock.seen.filter((one) => one.url.startsWith("/api/v2/system/access_usage")).pop();
     type Audit = { resource: { subject_id: number }[]; meta: Record<string, unknown> };
 
     // Defaults: subject=app, stale_days=90, include_never_used pinned true.
     const all = await call({});
     assert.equal(all.isError, false, all.text);
     assert.equal(
-      mock.seen[mock.seen.length - 1].url,
+      asked()?.url,
       "/api/v2/system/access_usage?subject=app&stale_days=90&include_never_used=true",
     );
-    assert.equal(mock.seen[mock.seen.length - 1].headers["x-dreamfactory-session-token"], SESSION_TOKEN);
+    assert.equal(asked()?.headers["x-dreamfactory-session-token"], SESSION_TOKEN);
     const allBody = JSON.parse(all.text) as Audit;
     assert.deepEqual(allBody.resource.map((r) => r.subject_id), [4, 5, 6, 7]);
     assert.equal(allBody.meta.ledger_available, true);
@@ -1001,7 +1004,7 @@ test("PHP proxy contract: envelope, header forwarding, internal key, disabled_to
     // Roles: explicit params pass through; role_unreferenced=false is not a flag.
     const roles = await call({ subject: "role", stale_days: 30, only_flagged: true });
     assert.equal(
-      mock.seen[mock.seen.length - 1].url,
+      asked()?.url,
       "/api/v2/system/access_usage?subject=role&stale_days=30&include_never_used=true",
     );
     assert.deepEqual((JSON.parse(roles.text) as Audit).resource.map((r) => r.subject_id), [9]);

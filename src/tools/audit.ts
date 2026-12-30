@@ -3,7 +3,8 @@ import { defineTool, type RegisterToolOptions } from "./define";
 import { z } from "zod";
 import { dreamFactoryFetch, getAuthForSession, toToolResponse } from "../dreamfactory";
 import { maskResult } from "../redact";
-import type { DreamFactoryResult } from "../types";
+import { callsRecorded } from "../access/facts";
+import type { AuthContext, DreamFactoryResult } from "../types";
 
 /**
  * Access-usage audit — wraps the read-only `GET system/access_usage` resource
@@ -34,6 +35,16 @@ function onlyFlaggedRows(data: unknown): unknown {
     resource: body.resource.filter(isFlagged),
     meta: { ...meta, only_flagged: true, unfiltered_count: body.resource.length },
   };
+}
+
+/** Says in meta that the single calls are recorded as well, where that is so. */
+async function withCallLog(auth: AuthContext | undefined, data: unknown): Promise<unknown> {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  const recorded = await callsRecorded(auth);
+  if (!recorded) return data;
+  const meta = (data as { meta?: unknown }).meta;
+  const call_log = `Every call with a key is recorded one by one, refused ones too${recorded.days ? `, for ${recorded.days} days` : ""}: call_system_api, GET system/request_log.`;
+  return { ...data, meta: { ...(meta && typeof meta === "object" ? meta : {}), call_log } };
 }
 
 /** Replace DreamFactory's generic 404/403 text with guidance the model can act on. */
@@ -81,7 +92,7 @@ export function registerAuditTools(server: McpServer, opts?: RegisterToolOptions
       "If that date is recent (fresh install or upgrade), say so and treat never_used/stale as weak evidence. " +
       "Recommend DISABLING first (is_active=false: update_role for roles, call_system_api PATCH system/app/{id} or " +
       "system/user/{id} for apps and users), watching for breakage, and only then deleting; never delete " +
-      "straight from this report. Never returns API keys.",
+      "straight from this report. meta.call_log says so where every single call is recorded, refused ones too. Never returns API keys.",
     {
       subject: z
         .enum(["app", "role", "user"])
@@ -114,10 +125,8 @@ export function registerAuditTools(server: McpServer, opts?: RegisterToolOptions
       if (!result.ok) return toToolResponse(LABEL, explainFailure(result));
       // The endpoint never returns api_key; mask anyway in case a future field does.
       const masked = maskResult(result);
-      if (only_flagged && masked.ok) {
-        return toToolResponse(LABEL, { ...masked, data: onlyFlaggedRows(masked.data) });
-      }
-      return toToolResponse(LABEL, masked);
+      if (!masked.ok) return toToolResponse(LABEL, masked);
+      return toToolResponse(LABEL, { ...masked, data: await withCallLog(auth, only_flagged ? onlyFlaggedRows(masked.data) : masked.data) });
     },
   );
 }

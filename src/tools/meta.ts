@@ -14,7 +14,7 @@ export function registerMetaTools(server: McpServer, opts?: RegisterToolOptions)
     opts,
     "list_service_types",
     "List every service TYPE that DreamFactory can register (mysql, pgsql, mongodb, snowflake, local_file, s3, " +
-      "smtp, script_php, etc). This is the catalogue of valid `type` values for create_service. " +
+      "smtp, script_php, etc): name, label and group of each. This is the catalogue of valid `type` values for create_service. " +
       "Use the optional `group` argument to filter by category (\"Database\", \"Big Data\", \"File\", " +
       "\"Email\", \"Script\", \"OAuth\", \"Auth\", \"Notification\", \"Remote Service\", \"Source Control\"). " +
       "After choosing a type, call get_service_type_schema for that type's config requirements.",
@@ -30,10 +30,14 @@ export function registerMetaTools(server: McpServer, opts?: RegisterToolOptions)
       const auth = getAuthForSession(extra.sessionId);
       const result = await dreamFactoryFetch("GET", "system/service_type", {
         auth,
-        query: group ? { group } : undefined,
+        // Without `fields` the answer holds the config schema of every type, far more than a client can read.
+        query: { fields: "name,label,group", ...(group ? { group } : {}) },
       });
       // Type metadata only (no instance values); masking would corrupt config_schema descriptors.
-      return toToolResponse("list_service_types", result, { unmasked: true });
+      const types = result.ok ? (result.data as { resource?: unknown } | null)?.resource : undefined;
+      if (!Array.isArray(types)) return toToolResponse("list_service_types", result, { unmasked: true });
+      const short = (types as Record<string, unknown>[]).map(({ name, label, group: of }) => ({ name, label, group: of }));
+      return { content: [{ type: "text", text: `{"resource":[\n${short.map((one) => JSON.stringify(one)).join(",\n")}\n]}` }] };
     },
   );
 

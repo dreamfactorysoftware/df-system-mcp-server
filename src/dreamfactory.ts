@@ -35,8 +35,8 @@ export function clearAuthForSession(sessionId: string): void {
 }
 
 export function getAuthForSession(sessionId: string | undefined): AuthContext | undefined {
-  if (!sessionId) return undefined;
-  return authBySession.get(sessionId);
+  const auth = sessionId ? authBySession.get(sessionId) : undefined;
+  return auth && { ...auth, session: sessionId };
 }
 
 /** Number of sessions currently holding an auth context (for /health). */
@@ -57,6 +57,26 @@ function buildQuery(query?: Record<string, string | number | boolean | undefined
   return parts.length ? `?${parts.join("&")}` : "";
 }
 
+/** What a session with `drafts_only` may send besides reading: these look at a draft or keep it, and change nothing. */
+const PREPARES = /^system\/rule_draft\/(check|keep)$/;
+
+export const DRAFTS_ONLY =
+  "Nothing was changed: on this connection an AI client may look and prepare, and a person makes the changes in the DreamFactory interface. " +
+  "Access for a key or an AI agent can be prepared: draft_access gives the address where a person makes it live.";
+
+/** Names of the columns DreamFactory did not give out as they are stored, from its response header. */
+function maskedFieldsOf(res: { headers: { get(name: string): string | null } }): string[] {
+  return (res.headers.get("x-dreamfactory-masked-fields") ?? "").split(",").map((one) => one.trim()).filter(Boolean);
+}
+
+/** Columns a condition was not used on, because their values are covered for this sign-in: it finds no row then. */
+function rewrittenOf(res: { headers: { get(name: string): string | null } }): string[] {
+  return (res.headers.get("x-dreamfactory-masking-rewrites") ?? "")
+    .split(",")
+    .map((one) => /^\s*filter:(.+?)\s*$/.exec(one)?.[1] ?? "")
+    .filter(Boolean);
+}
+
 /** True when both URLs parse and share scheme, host and port. */
 export function sameOrigin(a: string, b: string | undefined): boolean {
   if (!b) return false;
@@ -67,12 +87,25 @@ export function sameOrigin(a: string, b: string | undefined): boolean {
   }
 }
 
+/** The trace id of the client's request. The mark of an internal call and the client's name go to the session's own server only. */
+function traceHeaders(url: string, auth: AuthContext): Record<string, string> {
+  if (!auth.traceId) return {};
+  const headers: Record<string, string> = { "X-DreamFactory-Trace-Id": auth.traceId };
+  if (auth.hop && sameOrigin(url, auth.baseUrl)) {
+    headers["X-DreamFactory-Hop"] = auth.hop;
+    if (auth.clientName) headers["X-Mcp-Client-Name"] = auth.clientName;
+  }
+  return headers;
+}
+
 /**
  * Centralised HTTP client for DreamFactory.
  *
  * - Injects X-DreamFactory-Session-Token from the supplied AuthContext.
- * - Forwards X-DreamFactory-API-Key / X-DreamFactory-Trace-Id when bound, and X-DreamFactory-Hop only to the
- *   origin of the session's base URL (X-Mcp-Base-Url).
+ * - Forwards X-DreamFactory-API-Key / X-DreamFactory-Trace-Id when bound. X-DreamFactory-Hop and the client's name, by
+ *   which the change log says that an AI client made a change, go only to the origin of the session's base URL
+ *   (X-Mcp-Base-Url).
+ * - With `drafts_only` refuses everything but reading and preparing a draft, for every tool in one place.
  * - Uses the per-session base URL (X-Mcp-Base-Url) when present, else DREAMFACTORY_URL.
  * - Sets Accept: application/json (and Content-Type when a body is present).
  * - Drops masked secrets ("**********") from the body so they never overwrite real ones, and
@@ -97,6 +130,12 @@ export async function dreamFactoryFetch(
     };
   }
 
+  // Strip leading slash from path so caller can write "system/service" or "/system/service".
+  const cleanPath = path.replace(/^\/+/, "");
+  if (auth.draftsOnly && method !== "GET" && !PREPARES.test(cleanPath)) {
+    return { ok: false, status: 403, error: DRAFTS_ONLY };
+  }
+
   if (opts.body !== undefined && opts.body !== null) {
     const unwritable = unwritableMaskPaths(opts.body);
     if (unwritable.length > 0) {
@@ -113,17 +152,14 @@ export async function dreamFactoryFetch(
   }
 
   const base = (auth.baseUrl && auth.baseUrl.replace(/\/+$/, "")) || getBaseUrl();
-  // Strip leading slash from path so caller can write "system/service" or "/system/service".
-  const cleanPath = path.replace(/^\/+/, "");
   const url = `${base}/${cleanPath}${buildQuery(opts.query)}`;
 
   const headers: Record<string, string> = {
     Accept: "application/json",
     "X-DreamFactory-Session-Token": auth.sessionToken,
+    ...traceHeaders(url, auth),
   };
   if (auth.apiKey) headers["X-DreamFactory-API-Key"] = auth.apiKey;
-  if (auth.traceId) headers["X-DreamFactory-Trace-Id"] = auth.traceId;
-  if (auth.traceId && auth.hop && sameOrigin(url, auth.baseUrl)) headers["X-DreamFactory-Hop"] = auth.hop;
 
   let bodyInit: string | undefined;
   if (opts.body !== undefined && opts.body !== null) {
@@ -161,7 +197,9 @@ export async function dreamFactoryFetch(
       return { ok: false, status: res.status, error: message, details: parsed, ...manifest };
     }
 
-    return { ok: true, status: res.status, data: parsed, ...manifest };
+    const maskedFields = maskedFieldsOf(res);
+    const rewritten = rewrittenOf(res);
+    return { ok: true, status: res.status, data: parsed, ...manifest, ...(maskedFields.length ? { maskedFields } : {}), ...(rewritten.length ? { rewritten } : {}) };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // Never include headers or tokens in the error.
@@ -171,6 +209,70 @@ export async function dreamFactoryFetch(
       error: `network error contacting DreamFactory at ${base}: ${message}`,
     };
   }
+}
+
+export interface KeyCall {
+  /** 0: no answer. */
+  status: number;
+  data: unknown;
+  maskedFields: string[];
+  /** Conditions the server left out of the call because their column is covered, such as "filter:tax_id". */
+  rewrites?: string[];
+  /** Mcp-Session-Id of the answer. */
+  session?: string;
+}
+
+/**
+ * A call as the client with `key` makes it: with the key and without the session of the person who is signed in. The key
+ * is sent to the same DreamFactory only and is in no answer. `agent`: as a step of an AI session, which
+ * DreamFactory may answer with more columns covered than the calls of an app.
+ */
+export async function callWithKey(
+  auth: AuthContext | undefined,
+  key: string,
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  opts: { agent?: boolean; query?: Record<string, string | number | boolean>; body?: unknown; headers?: Record<string, string> } = {},
+): Promise<KeyCall> {
+  const base = (auth?.baseUrl && auth.baseUrl.replace(/\/+$/, "")) || getBaseUrl();
+  const url = new URL(`${base}/${path}`);
+  if (url.origin !== new URL(base).origin) return { status: 0, data: null, maskedFields: [] };
+  try {
+    const res = await fetch(`${url.href}${buildQuery(opts.query)}`, {
+      method,
+      headers: {
+        Accept: "application/json",
+        "X-DreamFactory-API-Key": key,
+        ...(opts.agent && auth?.traceId ? { "X-DreamFactory-Trace-Id": auth.traceId } : {}),
+        ...(opts.body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...opts.headers,
+      },
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    return {
+      status: res.status,
+      data: parsedBody(await res.text()),
+      maskedFields: maskedFieldsOf(res),
+      rewrites: (res.headers.get("x-dreamfactory-masking-rewrites") ?? "").split(",").map((one) => one.trim()).filter(Boolean),
+      session: res.headers.get("mcp-session-id") ?? undefined,
+    };
+  } catch {
+    return { status: 0, data: null, maskedFields: [] };
+  }
+}
+
+/** JSON, or the last message of an event stream. */
+function parsedBody(text: string): unknown {
+  const events = text.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim());
+  for (const one of [text, events[events.length - 1] ?? ""]) {
+    try {
+      return JSON.parse(one);
+    } catch {
+      /* the next one */
+    }
+  }
+  return null;
 }
 
 /**

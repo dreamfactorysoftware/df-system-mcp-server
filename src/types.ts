@@ -22,6 +22,24 @@ export interface AuthContext {
   hop?: string;
   /** Secret config fields per service type, sent by df-mcp-server in the proxy envelope. */
   secretFields?: SecretFieldManifest;
+  /** Name of the AI client: as it introduced itself at initialize, else what df-mcp-server knows (from X-Mcp-Client-Name). */
+  clientName?: string;
+  /** The name it introduced itself with. It holds for the whole session. */
+  introduced?: string;
+  /** The service setting `drafts_only`: nothing is changed through this session, a person makes drafts live. */
+  draftsOnly?: boolean;
+  /** Addresses people reach this DreamFactory server at. */
+  place?: ServerPlace;
+  /** Id of the MCP session of the call, set by getAuthForSession. */
+  session?: string;
+}
+
+/** Sent by df-mcp-server in the proxy envelope: the base URL of the callbacks is an internal address. */
+export interface ServerPlace {
+  /** "https://api.example.com" */
+  origin: string;
+  /** Address of the admin interface up to and including "#/". */
+  interface: string;
 }
 
 /** One service type's secret config fields (see redact.ts). */
@@ -39,6 +57,8 @@ export type SecretFieldManifest = Record<string, SecretFieldEntry>;
 export interface McpServiceConfig {
   /** Tool names that must NOT be registered for this session. */
   disabled_tools?: unknown;
+  /** true: this server prepares changes and a person makes them. Read with every request. */
+  drafts_only?: unknown;
   /** Custom tools (data-plane feature) — ignored by the system server. */
   custom_tools?: unknown;
   [key: string]: unknown;
@@ -59,7 +79,7 @@ export interface DreamFactoryFetchOptions {
  * session's manifest to toToolResponse, which masks with it.
  */
 export type DreamFactoryResult =
-  | { ok: true; status: number; data: unknown; secretFields?: SecretFieldManifest }
+  | { ok: true; status: number; data: unknown; secretFields?: SecretFieldManifest; maskedFields?: string[]; rewritten?: string[] }
   | { ok: false; status: number; error: string; details?: unknown; secretFields?: SecretFieldManifest };
 
 /** Standard MCP text-content tool response. */
