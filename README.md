@@ -43,6 +43,7 @@ every call, `X-Mcp-Base-Url` is bound at `initialize` only):
 | `X-DreamFactory-Trace-Id` | Optional trace id, forwarded back on every DF call. |
 | `X-Mcp-Internal-Key` | Required when `MCP_INTERNAL_KEY` is set (else `403 {code:-32001}`). Compared in constant time. |
 | `X-Mcp-One-Shot` | `1` on `initialize` marks the session single-use: it is closed as soon as the first non-lifecycle JSON-RPC request (e.g. `tools/call`) has been answered. Intended for the PHP `rpcStateless()` bridge (`POST /api/v2/{svc}/rpc`), which never sends `DELETE`. |
+| `X-DreamFactory-Hop`, `X-Mcp-Client-Name` | Sent on with every call to DreamFactory that has the trace id: the mark by which it knows calls of its own MCP servers, and the name of the client for the change log. A client that introduces itself at `initialize` (`clientInfo.title`, else `clientInfo.name`) goes by that name for the whole session; the header counts for one that does not. |
 | `X-Mcp-Config` | `GET`/`DELETE` only: JSON service config (POST carries it in the envelope). |
 | `Mcp-Session-Id`, `Last-Event-ID`, `Content-Type`, `Accept` | Standard Streamable HTTP headers, passed through. |
 
@@ -51,15 +52,18 @@ POST body envelope:
 ```json
 {
   "_mcpPayload": { "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "...": "..." } },
-  "_mcpConfig": { "disabled_tools": ["delete_service"], "custom_tools": [], "app_id": null },
-  "_mcpAvailableServices": []
+  "_mcpConfig": { "disabled_tools": ["delete_service"], "drafts_only": false, "custom_tools": [], "app_id": null },
+  "_mcpAvailableServices": [],
+  "_mcpPlace": { "origin": "https://df.example.com", "interface": "https://df.example.com/#/" }
 }
 ```
 
 - `_mcpPayload` is the JSON-RPC message; `isInitializeRequest` is evaluated on it.
 - `_mcpConfig.disabled_tools` — tool names that are **not registered** for that session
   (unknown names ignored). `custom_tools` is ignored (this server has no custom-tool runtime).
+- `_mcpConfig.drafts_only` — read with every request: this server only reads and prepares, and `make_live` is not offered.
 - `_mcpAvailableServices` is ignored (System API tools do not depend on data services).
+- `_mcpPlace` — optional: the address people reach DreamFactory at, for the links in answers.
 
 Responses are whatever the MCP SDK's Streamable HTTP transport produces (`application/json`
 or `text/event-stream`), plus `Mcp-Session-Id` on `initialize`. The PHP client streams SSE
@@ -136,9 +140,10 @@ call `POST /api/v2/sysmcp/rpc` with a DF session token.
 
 ## Tools
 
-18 tools across seven families. See `src/tools/` for full descriptions and zod schemas.
+23 tools across eight families. See `src/tools/` for full descriptions and zod schemas.
 The canonical list is `TOOL_NAMES` in `src/tools/index.ts` (the DreamFactory admin UI mirrors it).
 
+- **Access as a whole** (5): `look_at_data`, `draft_access`, `make_live`, `try_access`, `undo`. See below.
 - **Services** (5): `list_services`, `get_service`, `create_service`, `update_service`, `delete_service`
 - **Meta** (3): `list_service_types`, `get_service_type_schema`, `get_environment`
 - **Roles** (4): `list_roles`, `create_role`, `get_role`, `update_role`
@@ -149,6 +154,69 @@ The canonical list is `TOOL_NAMES` in `src/tools/index.ts` (the DreamFactory adm
 - **Escape hatch** (1): `call_system_api` — any `system/*` or `user/*` path the dedicated tools miss.
 
 Any of these can be hidden per DreamFactory service via `disabled_tools` in the service config.
+
+### Access as a whole
+
+Five tools for one job: give an app, a partner or an AI assistant access to a database, prove it, take
+it back. They answer in a few plain sentences and never return a value of a table or a key.
+
+| Tool | What it does | Changes something |
+| ---- | ------------ | ----------------- |
+| `look_at_data` | Tables, columns, links between them, what the owner of the database wrote about them (without anything that looks like a secret or an address), which columns are personal data, which rows look delicate by a column that marks them, and who can use what now. | no |
+| `draft_access` | Turns callers, tables, actions, row rules, call limits and columns into a draft, has the server check it, and says what each caller gets, who would lose something, what is not possible and what works instead. Has DreamFactory keep the draft for a day and gives the address of its page. | no |
+| `make_live` | Makes a draft live, all of it or nothing. For an AI agent also its own MCP server. Tries it with real calls, names every permission it did not try, and answers with the page that shows it, the address, a link that shows the key once, and a `change_id`. | yes |
+| `try_access` | Real calls with the key of a caller: what it may read, up to three tables it may not, and one write without a row. Names every permission it did not try. | no |
+| `undo` | Takes back everything one change did, by its `change_id`. "last" is the newest change on the server, and only when an AI client of the same account made it. | yes |
+
+- **Names** may come in any case, singular or plural, a list as text, actions as words or as HTTP
+  methods. What is not understood is named, with what is accepted.
+- **Row rules** use columns of the table itself. A rule about a linked table becomes a list of its keys
+  as of today (200 at most). A table that is two links away is left out, and the answer has the
+  statement for a view that works in its place. Every rule is tried on the database first, and only
+  numbers of rows are read from it. Of a column whose values are covered for AI clients only "is null" and
+  "is not null" can be a rule here.
+- **A caller that is there** keeps what the request does not name, and the answer says what that is. A new
+  row rule counts together with the one it has; `drop_old_rule` puts it in its place, `all_rows` lifts it.
+  `actions` left out changes no action. A request that changes nothing makes no draft.
+- **Personal data** comes with a placeholder unless a person decides otherwise. DreamFactory lets no AI
+  client make that decision, so a draft with one is kept for a person and `make_live` answers with its
+  address in the admin interface.
+- **A column a person decides about** (`as_stored`, or `held_back` for one that would come as stored) makes the
+  draft one a person makes live. `make_live` then only gives its address. With `part_now` everything else is live
+  at once and the rest goes to a person: a table with a column that is to be held back stays closed until then. A later draft that gives out what the one
+  before held back says so.
+- **Searching by a covered column**: the answer names those by whose exact value a row is still found (names,
+  phone numbers, email addresses and the like) and those by which nothing is. `try_access` checks one with
+  "search members by phone"; it uses a made-up value and needs none from the table.
+- **New rows**: only columns that are required are named, and apart from them that a placeholder is refused in a
+  new row and counts as unchanged in a change.
+- **Linked tables**: the answer has the address of one call that brings linked records (`related`, `fields`), for
+  the tables the caller may read.
+- **First part**: the answers of `draft_access` and `make_live` begin with at most 60 words that can be passed on
+  as they are. What does not fit there is in the details after it.
+- **Points to know**: delicate rows with their number, columns nobody has decided about, the provider of an AI, rows
+  of test accounts, no column that says when a row was changed (when the purpose names changes), writing without the
+  checks of stored procedures, an address that is not reachable, how many rows one call gives, no end date. The page of
+  the draft gets each as one plain sentence, what matters most first; the first part has the first three. Rows marked as
+  sealed, juvenile or the like and undecided columns come before everything else in every answer.
+- **Drafts** are kept in the memory of this server for 30 minutes, for the person who is signed in. A later
+  draft for the same caller replaces the one before, and `make_live` without an id takes the last one of its
+  own session. When access was changed after a draft was made, nothing is made live: the draft is made again
+  from how it is then, and the answer has the new one to agree to.
+- **`drafts_only`** in the service config (default `false`): this server only reads and prepares. Every
+  tool that would change something is refused, `make_live` is not in the list of tools, and `draft_access` answers
+  with the address where a person makes the draft live. An open session follows the setting with its next request
+  and is told that its list of tools changed.
+- **Columns nobody has decided about**: the page of a draft holds them back for a new reader of the table until
+  somebody decides, and the answers say so. `make_live` cannot decide about data, so there they come as the server
+  gives them; where that is as stored, the answer says it and asks for a word of the user first.
+- **A draft for a person** is at `#/draft?id=<id>` in the interface for 24 hours. It can be made live once. A later
+  one for the same caller from the same session takes its place, where df-system knows `replaces`.
+- **Needs** a df-system with `system/rule_sheet`, `system/rule_draft` and `system/change_log`. The
+  tools say in a sentence what an older one, or one without df-masking or df-limits, cannot do.
+
+Changes made through this server have `origin: "ai_client"` in the change log, with the name the client
+gave when it connected and the administrator who signed it in.
 
 ### `get_access_audit`
 
@@ -168,7 +236,8 @@ The description tells the model to recommend disabling (`is_active=false`) befor
 `never_used` only means no traffic has been recorded since `meta.tracking_started_at` (the earliest
 recorded activity; `null` when nothing has been recorded yet). `last_service` / `last_status` describe
 the last use (any request not rejected with 401/403); a 401/403 only moves `last_denied_at`.
-`meta.ledger_available` says whether `requests_30d` / `top_services` are populated.
+`meta.ledger_available` says whether `requests_30d` / `top_services` are populated. `meta.call_log` is there where
+every single call is recorded as well (`system/request_log`).
 
 ### Secret masking
 

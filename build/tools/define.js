@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.isOn = void 0;
 exports.annotationsFor = annotationsFor;
 exports.defineTool = defineTool;
 /**
@@ -13,6 +14,14 @@ const EXPLICIT_ANNOTATIONS = {
     // Any verb on any system/user endpoint: the effect depends on the call.
     call_system_api: { readOnlyHint: false, openWorldHint: false },
     get_access_audit: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    look_at_data: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    // A draft is kept in this server's memory for a while; DreamFactory is not changed by it.
+    draft_access: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    // Can narrow a caller that is there, but only as its draft said, and undo takes it back. A second call does nothing.
+    make_live: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    // Its calls read, or are refused, or have no row to write.
+    try_access: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    undo: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 };
 function annotationsFor(name) {
     const explicit = EXPLICIT_ANNOTATIONS[name];
@@ -33,17 +42,23 @@ function annotationsFor(name) {
     }
     return { readOnlyHint: false, openWorldHint: false };
 }
+/** Whether a setting of the service config is on, in any form it is sent in. */
+const isOn = (value) => /^(true|1|yes|on)$/i.test(String(value ?? ""));
+exports.isOn = isOn;
 /**
  * Register a tool unless its name is in `opts.disabled`.
  * Thin wrapper over `server.tool(name, description, schema, annotations, handler)`
  * so the per-service `disabled_tools` config can be honoured, and every tool
- * carries annotations, without touching every tool body. Returns true when
- * the tool was registered.
+ * carries annotations, without touching every tool body. Returns the tool, or
+ * null when it was not registered. `loose`: arguments the schema does not name reach the
+ * handler, which can take them for what they mean or say that it does not know them.
  */
-function defineTool(server, opts, name, description, schema, handler) {
+function defineTool(server, opts, name, description, schema, handler, how = {}) {
     if (opts?.disabled?.has(name))
-        return false;
-    server.tool(name, description, schema, annotationsFor(name), handler);
-    return true;
+        return null;
+    const tool = server.tool(name, description, schema, annotationsFor(name), handler);
+    if (how.loose)
+        tool.inputSchema = tool.inputSchema?.passthrough();
+    return tool;
 }
 //# sourceMappingURL=define.js.map

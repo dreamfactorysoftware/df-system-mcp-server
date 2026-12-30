@@ -4,11 +4,11 @@ import cors from "cors";
 import { randomUUID } from "crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { buildMcpServer, SERVER_NAME, SERVER_VERSION } from "./server";
-import { TOOL_COUNT } from "./tools";
+import { buildSession, SERVER_NAME, SERVER_VERSION } from "./server";
+import { isOn, TOOL_COUNT } from "./tools";
 import { clearAuthForSession, getBaseUrl, setAuthForSession } from "./dreamfactory";
 import { parseSecretFieldManifest } from "./redact";
-import type { AuthContext, McpServiceConfig, SecretFieldManifest } from "./types";
+import type { AuthContext, McpServiceConfig, SecretFieldManifest, ServerPlace } from "./types";
 import {
   acceptBaseUrl,
   buildAllowedOrigins,
@@ -84,6 +84,7 @@ function extractAuthContext(req: Request): AuthContext {
     baseUrl,
     traceId: nonEmpty(req.header("x-dreamfactory-trace-id")),
     hop: validHop(req.header("x-dreamfactory-hop")),
+    clientName: nonEmpty(req.header("x-mcp-client-name")),
   };
 }
 
@@ -107,7 +108,11 @@ function mergeAuth(prev: AuthContext | undefined, next: AuthContext): AuthContex
     // The hop belongs to the trace id it was minted for: a request with a new
     // trace id replaces it, even with none.
     hop: next.traceId ? next.hop : prev?.hop,
+    clientName: prev?.introduced ?? next.clientName ?? prev?.clientName,
+    introduced: prev?.introduced,
     secretFields: next.secretFields ?? prev?.secretFields,
+    draftsOnly: next.draftsOnly ?? prev?.draftsOnly,
+    place: next.place ?? prev?.place,
   };
 }
 
@@ -125,14 +130,16 @@ function isOneShot(req: Request): boolean {
 /**
  * Unwrap the PHP proxy envelope on POST bodies:
  *   { "_mcpPayload": <json-rpc>, "_mcpConfig": <service config>, "_mcpAvailableServices": [...],
- *     "_mcpSecretFields": { <service type>: { secret: [...], maps: [...] } } }
- * `_mcpSecretFields` is optional (df-mcp-server sends it for system_mcp services).
+ *     "_mcpSecretFields": { <service type>: { secret: [...], maps: [...] } },
+ *     "_mcpPlace": { "origin": "https://...", "interface": "https://.../#/" } }
+ * `_mcpSecretFields` and `_mcpPlace` are optional (df-mcp-server sends them for system_mcp services).
  * Direct-mode clients send the bare JSON-RPC message, which passes through untouched.
  */
 function unwrapEnvelope(body: unknown): {
   payload: unknown;
   config: McpServiceConfig | undefined;
   secretFields: SecretFieldManifest | undefined;
+  place: ServerPlace | undefined;
 } {
   if (body && typeof body === "object" && !Array.isArray(body)) {
     const b = body as Record<string, unknown>;
@@ -142,10 +149,36 @@ function unwrapEnvelope(body: unknown): {
         payload: b._mcpPayload,
         config: cfg && typeof cfg === "object" ? (cfg as McpServiceConfig) : undefined,
         secretFields: parseSecretFieldManifest(b._mcpSecretFields),
+        place: parsePlace(b._mcpPlace),
       };
     }
   }
-  return { payload: body, config: undefined, secretFields: undefined };
+  return { payload: body, config: undefined, secretFields: undefined, place: undefined };
+}
+
+function parsePlace(value: unknown): ServerPlace | undefined {
+  const { origin, interface: page } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const isAddress = (one: unknown): one is string => typeof one === "string" && /^https?:\/\/[^\s"<>\\]+$/.test(one);
+  return isAddress(origin) && isAddress(page) ? { origin, interface: page } : undefined;
+}
+
+/**
+ * The name a client introduces itself with in `clientInfo`: its title, else its name. It goes on in a header, so only
+ * printable ASCII of it counts. Undefined when it gives none.
+ */
+function introducedAs(payload: unknown): string | undefined {
+  const { title, name } = ((payload as { params?: { clientInfo?: unknown } })?.params?.clientInfo ?? {}) as { title?: unknown; name?: unknown };
+  const plain = (one: unknown) => (typeof one === "string" ? one.replace(/[^\x21-\x7E]+/g, " ").trim().slice(0, 128).trim() : "");
+  return plain(title) || plain(name) || undefined;
+}
+
+/** What the envelope says about a session. The setting is read with every request, so that switching it takes effect at once. */
+function fromEnvelope(config: McpServiceConfig | undefined, secretFields: SecretFieldManifest | undefined, place: ServerPlace | undefined): Partial<AuthContext> {
+  return {
+    ...(secretFields ? { secretFields } : {}),
+    ...(place ? { place } : {}),
+    ...(config ? { draftsOnly: isOn(config.drafts_only) } : {}),
+  };
 }
 
 /** GET/DELETE carry the service config as a JSON string in X-Mcp-Config. */
@@ -163,6 +196,8 @@ function configFromHeader(req: Request): McpServiceConfig | undefined {
 interface SessionEntry {
   transport: StreamableHTTPServerTransport;
   auth: AuthContext;
+  /** Which tools it has, by the setting drafts_only. */
+  offer: (draftsOnly: boolean) => void;
   lastSeen: number;
   serviceName?: string;
   /** Close the session as soon as a non-lifecycle JSON-RPC request has been answered. */
@@ -287,7 +322,8 @@ app.use(["/mcp", "/mcp/:serviceName"], requireInternalKey);
 const handlePost = async (req: Request, res: Response) => {
   const incomingSessionId = req.header("mcp-session-id");
   const serviceName = nonEmpty(req.params.serviceName);
-  const { payload, config, secretFields } = unwrapEnvelope(req.body);
+  const { payload, config, secretFields, place } = unwrapEnvelope(req.body);
+  const told = fromEnvelope(config, secretFields, place);
 
   try {
     let transport: StreamableHTTPServerTransport | undefined;
@@ -302,19 +338,20 @@ const handlePost = async (req: Request, res: Response) => {
         sendSessionNotFound(res);
         return;
       }
-      if (secretFields) {
-        entry.auth = { ...entry.auth, secretFields };
-        setAuthForSession(incomingSessionId, entry.auth);
-      }
+      entry.auth = { ...entry.auth, ...told };
+      if (told.draftsOnly !== undefined) entry.offer(told.draftsOnly);
+      setAuthForSession(incomingSessionId, entry.auth);
       transport = entry.transport;
     } else if (isInitializeRequest(payload)) {
       // Brand-new session: spin up a fresh transport + McpServer.
-      const auth: AuthContext = { ...extractAuthContext(req), ...(secretFields ? { secretFields } : {}) };
+      const introduced = introducedAs(payload);
+      const auth: AuthContext = { ...extractAuthContext(req), ...told, ...(introduced ? { clientName: introduced, introduced } : {}) };
+      const { server: mcpServer, offer } = buildSession(config);
       const oneShot = isOneShot(req);
       const t = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         onsessioninitialized: (sid) => {
-          entry = { transport: t, auth, lastSeen: Date.now(), serviceName, oneShot };
+          entry = { transport: t, auth, offer, lastSeen: Date.now(), serviceName, oneShot };
           sessions.set(sid, entry);
           setAuthForSession(sid, auth);
         },
@@ -326,7 +363,6 @@ const handlePost = async (req: Request, res: Response) => {
         if (sid) dropSession(sid, false);
       };
 
-      const mcpServer = buildMcpServer(config);
       await mcpServer.connect(t);
       transport = t;
     } else {

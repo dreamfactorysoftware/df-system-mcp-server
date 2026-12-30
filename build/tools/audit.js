@@ -6,6 +6,7 @@ const define_1 = require("./define");
 const zod_1 = require("zod");
 const dreamfactory_1 = require("../dreamfactory");
 const redact_1 = require("../redact");
+const facts_1 = require("../access/facts");
 /**
  * Access-usage audit — wraps the read-only `GET system/access_usage` resource
  * (df-system 0.7.0+), which reports when each app (API key), role or user was
@@ -33,6 +34,17 @@ function onlyFlaggedRows(data) {
         resource: body.resource.filter(isFlagged),
         meta: { ...meta, only_flagged: true, unfiltered_count: body.resource.length },
     };
+}
+/** Says in meta that the single calls are recorded as well, where that is so. */
+async function withCallLog(auth, data) {
+    if (!data || typeof data !== "object" || Array.isArray(data))
+        return data;
+    const recorded = await (0, facts_1.callsRecorded)(auth);
+    if (!recorded)
+        return data;
+    const meta = data.meta;
+    const call_log = `Every call with a key is recorded one by one, refused ones too${recorded.days ? `, for ${recorded.days} days` : ""}: call_system_api, GET system/request_log.`;
+    return { ...data, meta: { ...(meta && typeof meta === "object" ? meta : {}), call_log } };
 }
 /** Replace DreamFactory's generic 404/403 text with guidance the model can act on. */
 function explainFailure(result) {
@@ -72,7 +84,7 @@ function registerAuditTools(server, opts) {
         "If that date is recent (fresh install or upgrade), say so and treat never_used/stale as weak evidence. " +
         "Recommend DISABLING first (is_active=false: update_role for roles, call_system_api PATCH system/app/{id} or " +
         "system/user/{id} for apps and users), watching for breakage, and only then deleting; never delete " +
-        "straight from this report. Never returns API keys.", {
+        "straight from this report. meta.call_log says so where every single call is recorded, refused ones too. Never returns API keys.", {
         subject: zod_1.z
             .enum(["app", "role", "user"])
             .optional()
@@ -102,10 +114,9 @@ function registerAuditTools(server, opts) {
             return (0, dreamfactory_1.toToolResponse)(LABEL, explainFailure(result));
         // The endpoint never returns api_key; mask anyway in case a future field does.
         const masked = (0, redact_1.maskResult)(result);
-        if (only_flagged && masked.ok) {
-            return (0, dreamfactory_1.toToolResponse)(LABEL, { ...masked, data: onlyFlaggedRows(masked.data) });
-        }
-        return (0, dreamfactory_1.toToolResponse)(LABEL, masked);
+        if (!masked.ok)
+            return (0, dreamfactory_1.toToolResponse)(LABEL, masked);
+        return (0, dreamfactory_1.toToolResponse)(LABEL, { ...masked, data: await withCallLog(auth, only_flagged ? onlyFlaggedRows(masked.data) : masked.data) });
     });
 }
 //# sourceMappingURL=audit.js.map

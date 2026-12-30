@@ -47,7 +47,9 @@ function registerAppTools(server, opts) {
         const result = await (0, dreamfactory_1.dreamFactoryFetch)("GET", `system/app/${id}`, { auth });
         return (0, dreamfactory_1.toToolResponse)("get_app", (0, redact_1.maskResult)(result));
     });
-    (0, define_1.defineTool)(server, opts, "create_app", "Create a new DreamFactory app, which generates a new API key. This is the ONLY tool that returns a full, " +
+    (0, define_1.defineTool)(server, opts, "create_app", "Create a new DreamFactory app, which generates a new API key, for a role that exists. To give somebody access to data, " +
+        "draft_access is the better way: it makes the key together with its rights and limits, checks them first, and hands the key over " +
+        "by a link that opens once instead of writing it into this chat. This is the ONLY tool that returns a full, " +
         "unmasked key (in the response's `api_key` field): hand it to the user once, and do not repeat it later; " +
         "list_apps/get_app only show a masked hint afterwards. " +
         "Apps are how external clients authenticate. Each app is bound to a SINGLE role (`role_id`); the role determines " +

@@ -1,6 +1,6 @@
 /**
  * Smoke test: boot the HTTP server in-process, open an MCP client over the
- * Streamable HTTP transport, ask it to list tools, and assert all 18 of our
+ * Streamable HTTP transport, ask it to list tools, and assert all 23 of our
  * control-plane tools are exposed. Also covers which callers may set
  * X-Mcp-Base-Url without MCP_INTERNAL_KEY.
  *
@@ -118,7 +118,7 @@ async function listServicesError(port: number): Promise<string> {
 const usedDefault = /127\.0\.0\.1:2\/api\/v2/;
 const usedPresented = /127\.0\.0\.1:1\//;
 
-test("MCP server exposes all 18 control-plane tools", async (t) => {
+test("MCP server exposes all 23 control-plane tools", async (t) => {
   const child = await startServer(PORTS.smoke);
   t.after(() => {
     child.kill("SIGTERM");
@@ -132,7 +132,7 @@ test("MCP server exposes all 18 control-plane tools", async (t) => {
   assert.equal(health.version, "0.5.0");
   assert.equal(health.listen, `127.0.0.1:${PORTS.smoke}`);
   assert.equal(health.loopback_trust, true);
-  assert.equal(TOOL_NAMES.length, 18, "expected exactly 18 control-plane tools");
+  assert.equal(TOOL_NAMES.length, 23, "expected exactly 23 control-plane tools");
 
   // Connect MCP client over Streamable HTTP and list tools.
   const transport = new StreamableHTTPClientTransport(
