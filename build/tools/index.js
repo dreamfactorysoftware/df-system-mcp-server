@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.TOOL_COUNT = exports.TOOL_NAMES = exports.isOn = void 0;
+exports.TOOL_COUNT = exports.TOOL_NAMES = exports.isOn = exports.isOff = void 0;
 exports.registerTools = registerTools;
 const access_1 = require("./access");
 const service_1 = require("./service");
@@ -11,6 +11,7 @@ const admin_1 = require("./admin");
 const audit_1 = require("./audit");
 const generic_1 = require("./generic");
 var define_1 = require("./define");
+Object.defineProperty(exports, "isOff", { enumerable: true, get: function () { return define_1.isOff; } });
 Object.defineProperty(exports, "isOn", { enumerable: true, get: function () { return define_1.isOn; } });
 /**
  * Canonical list of every tool this server registers. Kept here for the /health

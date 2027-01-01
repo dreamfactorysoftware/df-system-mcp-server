@@ -13,6 +13,7 @@ const server_1 = require("./server");
 const tools_1 = require("./tools");
 const dreamfactory_1 = require("./dreamfactory");
 const redact_1 = require("./redact");
+const preview_1 = require("./preview");
 const trust_1 = require("./trust");
 /**
  * Listen address. The MCP_SYSTEM_DAEMON_* names win over generic PORT/HOST, which
@@ -268,6 +269,18 @@ const requireInternalKey = (req, res, next) => {
     next();
 };
 app.use(["/mcp", "/mcp/:serviceName"], requireInternalKey);
+/** POST /mcp/catalog/preview with { _mcpConfig }: the tools and the instructions of a server with this config, without a session. */
+app.post("/mcp/catalog/preview", async (req, res) => {
+    const config = req.body?._mcpConfig;
+    try {
+        res.json(await (0, preview_1.preview)(config && typeof config === "object" ? config : undefined));
+    }
+    catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error("[df-system-mcp] catalog preview failed:", message);
+        res.status(500).json({ error: message });
+    }
+});
 /**
  * POST /mcp and POST /mcp/:serviceName — every MCP JSON-RPC message lands here.
  *

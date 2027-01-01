@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isOn = void 0;
+exports.isOff = exports.isOn = void 0;
 exports.annotationsFor = annotationsFor;
 exports.defineTool = defineTool;
 /**
@@ -45,6 +45,9 @@ function annotationsFor(name) {
 /** Whether a setting of the service config is on, in any form it is sent in. */
 const isOn = (value) => /^(true|1|yes|on)$/i.test(String(value ?? ""));
 exports.isOn = isOn;
+/** The same for one that is on unless it is switched off. */
+const isOff = (value) => /^(false|0|no|off)$/i.test(String(value ?? ""));
+exports.isOff = isOff;
 /**
  * Register a tool unless its name is in `opts.disabled`.
  * Thin wrapper over `server.tool(name, description, schema, annotations, handler)`

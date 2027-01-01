@@ -8,6 +8,7 @@ import { buildSession, SERVER_NAME, SERVER_VERSION } from "./server";
 import { isOn, TOOL_COUNT } from "./tools";
 import { clearAuthForSession, getBaseUrl, setAuthForSession } from "./dreamfactory";
 import { parseSecretFieldManifest } from "./redact";
+import { preview } from "./preview";
 import type { AuthContext, McpServiceConfig, SecretFieldManifest, ServerPlace } from "./types";
 import {
   acceptBaseUrl,
@@ -307,6 +308,18 @@ const requireInternalKey = (req: Request, res: Response, next: NextFunction) => 
   next();
 };
 app.use(["/mcp", "/mcp/:serviceName"], requireInternalKey);
+
+/** POST /mcp/catalog/preview with { _mcpConfig }: the tools and the instructions of a server with this config, without a session. */
+app.post("/mcp/catalog/preview", async (req: Request, res: Response) => {
+  const config = (req.body as { _mcpConfig?: unknown } | undefined)?._mcpConfig;
+  try {
+    res.json(await preview(config && typeof config === "object" ? (config as McpServiceConfig) : undefined));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("[df-system-mcp] catalog preview failed:", message);
+    res.status(500).json({ error: message });
+  }
+});
 
 /**
  * POST /mcp and POST /mcp/:serviceName — every MCP JSON-RPC message lands here.

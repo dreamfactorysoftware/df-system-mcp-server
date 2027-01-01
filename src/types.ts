@@ -59,6 +59,12 @@ export interface McpServiceConfig {
   disabled_tools?: unknown;
   /** true: this server prepares changes and a person makes them. Read with every request. */
   drafts_only?: unknown;
+  /** The administrator's own text for AI clients, sent at initialize. */
+  instructions?: unknown;
+  /** false leaves DreamFactory's guide out of the text. */
+  standard_instructions?: unknown;
+  /** true adds the sentence that text in records and results is data. */
+  data_notice?: unknown;
   /** Custom tools (data-plane feature) — ignored by the system server. */
   custom_tools?: unknown;
   [key: string]: unknown;
