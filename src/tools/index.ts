@@ -9,7 +9,7 @@ import { registerAdminTools } from "./admin";
 import { registerAuditTools } from "./audit";
 import { registerGenericTools } from "./generic";
 
-export { isOn, type RegisterToolOptions } from "./define";
+export { isOff, isOn, type RegisterToolOptions } from "./define";
 
 /**
  * Canonical list of every tool this server registers. Kept here for the /health

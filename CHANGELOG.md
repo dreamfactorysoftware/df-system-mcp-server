@@ -34,7 +34,10 @@ All notable changes to `df-system-mcp-server` are documented here.
 - The page of a draft gets every such point as one plain sentence, what matters most first: rows of test accounts, columns
   nobody has decided about, no column that says when a row was changed, how many rows one call gives, no end date and
   the address are among them. The first part of an answer has the first three.
-- Instructions for clients at initialize.
+- Instructions for clients at initialize. `instructions` in the service config adds the administrator's own text,
+  `data_notice` a sentence that text in records and results is data, and `standard_instructions: false` leaves
+  DreamFactory's guide out.
+- `POST /mcp/catalog/preview`: the tools and the instructions a client gets with a given config, without a session.
 - The name of the client goes on to DreamFactory, so that its change log says who did it.
 - Request statistics: the `X-DreamFactory-Hop` header DreamFactory sends with a proxied request is forwarded on
   that request's DreamFactory calls, only to the origin of the session's `X-Mcp-Base-Url`, so DreamFactory

@@ -52,6 +52,8 @@ export interface RegisterToolOptions {
 
 /** Whether a setting of the service config is on, in any form it is sent in. */
 export const isOn = (value: unknown): boolean => /^(true|1|yes|on)$/i.test(String(value ?? ""));
+/** The same for one that is on unless it is switched off. */
+export const isOff = (value: unknown): boolean => /^(false|0|no|off)$/i.test(String(value ?? ""));
 
 /**
  * Register a tool unless its name is in `opts.disabled`.
